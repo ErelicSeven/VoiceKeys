@@ -111,10 +111,10 @@ final class TalkButton: UIControl {
         layer.insertSublayer(gradient, at: 0)
         layer.masksToBounds = true
 
-        iconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+        iconView.image = UIImage(systemName: "mic.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold))
         iconView.tintColor = .white
         titleLabel.text = "按住说话"
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 19, weight: .semibold)
         titleLabel.textColor = .white
 
         contentStack.axis = .horizontal

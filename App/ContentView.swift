@@ -14,6 +14,7 @@ struct ContentView: View {
                 header
                 permissionCard
                 doubaoCard
+                polishCard
                 stepsCard
                 testCard
             }
@@ -112,21 +113,29 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 第 2 步 · 豆包语音识别
+    // MARK: - 第 2 步 · 识别引擎与豆包配置
 
     private var doubaoCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("第 2 步 · 豆包语音识别")
+            Text("第 2 步 · 识别引擎")
                 .font(.headline)
             Text("当前状态：\(model.configSummary)")
                 .font(.footnote)
                 .foregroundColor(.secondary)
 
             Picker("识别引擎", selection: $model.engine) {
-                Text("豆包语音识别").tag("doubao")
-                Text("苹果系统识别").tag("apple")
+                Text("豆包").tag("doubao")
+                Text("本地 Whisper").tag("whisper")
+                Text("苹果").tag("apple")
             }
             .pickerStyle(.segmented)
+
+            if model.engine == "whisper" {
+                Text("本地 Whisper：开源 whisper.cpp + Whisper Base 多语种模型（已打包在本 App 内，完全离线，不联网）。在键盘里用「本地」引擎时，键盘会把录音发到本 App 来转写，所以请先打开本 App 并留在后台不要上划关闭。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if model.engine == "doubao" {
                 Text("新版控制台：填 API Key")
@@ -172,10 +181,50 @@ struct ContentView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("获取方式：火山引擎控制台开通「语音识别大模型」后，新版控制台在「API Key 管理」创建 API Key；旧版控制台在应用里看 APP ID 和 Access Token。Resource ID 必须和开通的模型版本一致。填好点上面的按钮，再切回输入框打开声写键盘，配置会自动导入。")
+            Text("键盘上方的蓝色横条左侧有「模型」按钮（豆包 / 本地 / 苹果），在键盘里也能直接切换引擎。改完引擎后记得点一次上面的按钮同步配置。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: - AI 润色
+
+    private var polishCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("AI 润色")
+                .font(.headline)
+
+            Toggle("本地润色（去口头禅/重复词/补标点/中英空格）", isOn: $model.polishLocal)
+
+            Toggle("大模型润色（OpenAI 兼容接口）", isOn: $model.polishLLM)
+
+            if model.polishLLM {
+                TextField("Base URL，如 https://ark.cn-beijing.volces.com/api/v3", text: $model.polishBaseURL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                SecureField("API Key", text: $model.polishAPIKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                TextField("模型名，如 deepseek-chat / doubao 模型 ID", text: $model.polishModel)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                Text("支持火山方舟（豆包）、DeepSeek、通义、Kimi 等所有 OpenAI 兼容 /chat/completions 接口。说话结束上屏后，键盘会把识别结果发给模型润色再替换；失败自动保留本地润色结果。")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("改完点第 2 步的「保存并发送到键盘」一起生效。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -200,9 +249,10 @@ struct ContentView: View {
             Text("用法")
                 .font(.subheadline)
                 .bold()
-            tipRow("按住蓝色麦克风说话，松开即上屏")
-            tipRow("轻点一下麦克风可连续说，再点一次结束")
-            tipRow("按住后手指滑出按钮再松开，可取消本次输入")
+            tipRow("按住蓝色横条说话，松手发送；手指上滑出横条再松手 = 取消")
+            tipRow("轻点一下横条 = 锁定连续说，再点一下结束")
+            tipRow("键盘最上面一排左右滑动 = 移动输入框光标")
+            tipRow("横条左侧「模型」按钮可在 豆包 / 本地 / 苹果 之间切换")
             tipRow("「实时上屏 开」时边识别边写入输入框，可随时点它切换")
         }
         .padding(16)
