@@ -38,8 +38,8 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p App/Models Frameworks
-          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/ggml-base-q5_1.bin \
-            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin 2>&1 | tee model.log
+          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/ggml-small-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin 2>&1 | tee model.log
           curl -L --fail --retry 3 --retry-delay 3 -o /tmp/whisper-xcf.zip \
             https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.5/whisper-v1.7.5-xcframework.zip 2>&1 | tee -a model.log
           rm -rf /tmp/whisper-xcf Frameworks/whisper.xcframework

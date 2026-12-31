@@ -5,7 +5,7 @@ import whisper
 
 /// 宿主 App 内的本地 Whisper 服务：
 /// - 简易 HTTP 服务器（127.0.0.1:8765），给键盘扩展调用
-/// - whisper.cpp 跑打包在 App 里的 Whisper Base（多语种）模型
+/// - whisper.cpp 跑打包在 App 里的 Whisper Small（多语种）模型
 /// - 静音循环播放让 App 能常驻后台（需要 App 的 UIBackgroundModes=audio）
 final class LocalWhisperServer {
 
@@ -148,7 +148,7 @@ final class LocalWhisperServer {
 final class WhisperRunner {
 
     static let shared = WhisperRunner()
-    static let modelName = "ggml-base-q5_1"
+    static let modelName = "ggml-small-q5_1"
 
     private let queue = DispatchQueue(label: "voicekeys.whisper.run", qos: .userInitiated)
 
@@ -198,6 +198,14 @@ final class WhisperRunner {
         let langPtr = strdup(language)
         params.language = UnsafePointer(langPtr)
         defer { free(langPtr) }
+
+        // 中文场景用提示词引导输出简体中文 + 标点
+        var promptPtr: UnsafeMutablePointer<CChar>? = nil
+        if language.hasPrefix("zh") {
+            promptPtr = strdup("以下是普通话的句子，请使用简体中文和标点符号。")
+            params.initial_prompt = UnsafePointer(promptPtr)
+        }
+        defer { if let p = promptPtr { free(p) } }
 
         let rc: Int32 = samples.withUnsafeBufferPointer { buf in
             whisper_full(ctx, params, buf.baseAddress, Int32(n))
