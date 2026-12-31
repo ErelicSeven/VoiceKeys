@@ -103,6 +103,12 @@ final class KeyboardViewController: UIInputViewController {
         updateHeightIfNeeded()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // 键盘每次弹出都尝试从剪贴板导入配置（宿主 App 点「保存并发送到键盘」后，键盘不一定会重新 viewDidLoad）
+        importConfigIfNeeded()
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         deleteTimer?.invalidate()
@@ -362,6 +368,8 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - 识别开始 / 结束
 
     private func beginUtterance() {
+        // 按下麦克风时再试一次导入，确保刚在 App 里发送的配置立刻生效
+        importConfigIfNeeded()
         guard hasFullAccess else {
             abortUtterance(message: "请到 设置 → 通用 → 键盘 → 声写键盘 打开「允许完全访问」")
             return
