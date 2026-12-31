@@ -11,7 +11,10 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    # 注意：macos-latest 在 2026 年是 arm64 小规格 runner，容量紧张经常排队失败；
+    # 这里固定用 Intel 规格的标准 macOS runner（公开仓库免费），容量更充足。
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
