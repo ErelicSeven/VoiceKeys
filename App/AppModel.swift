@@ -17,12 +17,19 @@ final class AppModel: ObservableObject {
     @Published var testText = ""
     @Published var errorText = ""
 
-    // 豆包语音识别配置（保存在宿主 App，点按钮后通过剪贴板发给键盘）
+    // 识别引擎：doubao / whisper / apple
     @Published var engine = "doubao"
+    // 豆包语音识别配置（保存在宿主 App，点按钮后通过剪贴板发给键盘）
     @Published var doubaoAPIKey = ""
     @Published var doubaoAppKey = ""
     @Published var doubaoAccessKey = ""
     @Published var doubaoResourceId = "volc.bigasr.sauc.duration"
+    // AI 润色
+    @Published var polishLocal = true
+    @Published var polishLLM = false
+    @Published var polishBaseURL = ""
+    @Published var polishAPIKey = ""
+    @Published var polishModel = ""
     @Published var configMessage = ""
 
     let resourceOptions: [DoubaoResourceOption] = [
@@ -38,6 +45,14 @@ final class AppModel: ObservableObject {
         speechStatus == .authorized
     }
 
+    var engineName: String {
+        switch engine {
+        case "whisper": return "本地 Whisper"
+        case "apple": return "苹果系统识别"
+        default: return "豆包语音识别"
+        }
+    }
+
     var configSummary: String {
         let key = doubaoAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let app = doubaoAppKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -48,9 +63,9 @@ final class AppModel: ObservableObject {
         } else if !app.isEmpty && !token.isEmpty {
             text = "已填 APP ID + Access Token（旧版控制台）"
         } else {
-            return "尚未配置"
+            text = "尚未配置豆包"
         }
-        return text + " · " + shortResourceName(doubaoResourceId)
+        return text + " · " + shortResourceName(doubaoResourceId) + " · 引擎：" + engineName
     }
 
     private func shortResourceName(_ id: String) -> String {
@@ -70,6 +85,13 @@ final class AppModel: ObservableObject {
         doubaoAppKey = d.string(forKey: "vk.doubao.appKey") ?? ""
         doubaoAccessKey = d.string(forKey: "vk.doubao.accessKey") ?? ""
         doubaoResourceId = d.string(forKey: "vk.doubao.resourceId") ?? "volc.bigasr.sauc.duration"
+        if d.object(forKey: "vk.polishLocal") != nil {
+            polishLocal = d.bool(forKey: "vk.polishLocal")
+        }
+        polishLLM = d.bool(forKey: "vk.polishLLM")
+        polishBaseURL = d.string(forKey: "vk.polishBaseURL") ?? ""
+        polishAPIKey = d.string(forKey: "vk.polishAPIKey") ?? ""
+        polishModel = d.string(forKey: "vk.polishModel") ?? ""
 
         appleEngine.onPhase = { [weak self] phase in
             if phase == .idle { self?.testing = false }
@@ -130,7 +152,7 @@ final class AppModel: ObservableObject {
         testing = false
     }
 
-    /// 保存豆包配置，并通过系统剪贴板发送给键盘（键盘会以 VKCFG: 前缀自动导入）。
+    /// 保存配置（豆包 / 润色 / 引擎），并通过系统剪贴板发送给键盘（键盘会以 VKCFG: 前缀自动导入）。
     func sendConfigToKeyboard() {
         let apiKey = doubaoAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let appKey = doubaoAppKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -142,13 +164,23 @@ final class AppModel: ObservableObject {
         d.set(appKey, forKey: "vk.doubao.appKey")
         d.set(accessKey, forKey: "vk.doubao.accessKey")
         d.set(doubaoResourceId, forKey: "vk.doubao.resourceId")
+        d.set(polishLocal, forKey: "vk.polishLocal")
+        d.set(polishLLM, forKey: "vk.polishLLM")
+        d.set(polishBaseURL, forKey: "vk.polishBaseURL")
+        d.set(polishAPIKey, forKey: "vk.polishAPIKey")
+        d.set(polishModel, forKey: "vk.polishModel")
 
         let dict: [String: String] = [
             "engine": engine,
             "apiKey": apiKey,
             "appKey": appKey,
             "accessKey": accessKey,
-            "resourceId": doubaoResourceId
+            "resourceId": doubaoResourceId,
+            "polishLocal": polishLocal ? "1" : "0",
+            "polishLLM": polishLLM ? "1" : "0",
+            "polishBaseURL": polishBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            "polishAPIKey": polishAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            "polishModel": polishModel.trimmingCharacters(in: .whitespacesAndNewlines)
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
         UIPasteboard.general.string = "VKCFG:" + data.base64EncodedString()
