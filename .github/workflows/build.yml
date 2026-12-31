@@ -1,0 +1,99 @@
+name: Build Unsigned IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks | head -20
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Prepare app icon
+        run: |
+          python3 -m pip install --quiet pillow
+          mkdir -p App/Assets.xcassets/AppIcon.appiconset
+          python3 design/make_icon.py
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (Release, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project VoiceKeys.xcodeproj \
+            -scheme VoiceKeys \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Package unsigned IPA
+        if: success()
+        run: |
+          rm -rf Payload VoiceKeys-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/VoiceKeys.app Payload/
+          zip -qry VoiceKeys-unsigned.ipa Payload
+          ls -la VoiceKeys-unsigned.ipa
+          unzip -l VoiceKeys-unsigned.ipa | head -40
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceKeys-unsigned-ipa
+          path: VoiceKeys-unsigned.ipa
+
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 声写 VoiceKeys build ${{ github.run_number }}
+          body: |
+            自动构建的未签名 IPA（commit ${{ github.sha }}）。
+
+            下载 `VoiceKeys-unsigned.ipa` 后，用 ESign / Sideloadly / AltStore 等工具以自己的 Apple ID 重签并安装。
+          files: VoiceKeys-unsigned.ipa
+
+      - name: Report failure as issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Workflow run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo ""
+            echo "### error lines"
+            echo '```'
+            grep -n "error:" build.log | tail -60 || true
+            echo '```'
+            echo ""
+            echo "### log tail"
+            echo '```'
+            tail -n 100 build.log || true
+            echo '```'
+          } > issue.md
+          gh issue create --title "构建失败 run #${{ github.run_number }}" --body-file issue.md || true
