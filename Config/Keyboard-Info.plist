@@ -42,5 +42,10 @@
 	<string>声写键盘需要使用麦克风，把你说的话转成文字。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>声写键盘需要使用语音识别，把语音转成文字。</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 </dict>
 </plist>

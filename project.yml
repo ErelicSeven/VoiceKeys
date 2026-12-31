@@ -3,7 +3,7 @@ name: VoiceKeys
 options:
   bundleIdPrefix: com.erelickseven
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "16.4"
   createIntermediateGroups: true
   developmentLanguage: zh-Hans
 
@@ -14,8 +14,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "1.2.0"
-    CURRENT_PROJECT_VERSION: "4"
+    MARKETING_VERSION: "1.3.0"
+    CURRENT_PROJECT_VERSION: "5"
 
 targets:
   VoiceKeys:
@@ -32,6 +32,10 @@ targets:
     dependencies:
       - target: VoiceKeysKeyboard
         embed: true
+      # CI 构建时下载的 whisper.cpp 预编译 xcframework（whisper.cpp 官方 release v1.7.5）
+      - framework: Frameworks/whisper.xcframework
+        embed: true
+        codeSign: false
 
   VoiceKeysKeyboard:
     type: app-extension

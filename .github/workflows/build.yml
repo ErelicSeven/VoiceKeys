@@ -34,6 +34,20 @@ jobs:
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
           python3 design/make_icon.py 2>&1 | tee icon.log
 
+      - name: Download whisper model + xcframework
+        run: |
+          set -o pipefail
+          mkdir -p App/Models Frameworks
+          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/ggml-base-q5_1.bin \
+            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin 2>&1 | tee model.log
+          curl -L --fail --retry 3 --retry-delay 3 -o /tmp/whisper-xcf.zip \
+            https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.5/whisper-v1.7.5-xcframework.zip 2>&1 | tee -a model.log
+          rm -rf /tmp/whisper-xcf Frameworks/whisper.xcframework
+          unzip -q /tmp/whisper-xcf.zip -d /tmp/whisper-xcf
+          cp -R /tmp/whisper-xcf/build-apple/whisper.xcframework Frameworks/
+          ls -lh App/Models
+          ls -la Frameworks/whisper.xcframework
+
       - name: Generate Xcode project
         run: xcodegen generate
 
@@ -61,6 +75,10 @@ jobs:
           zip -qry VoiceKeys-unsigned.ipa Payload
           ls -la VoiceKeys-unsigned.ipa
           unzip -l VoiceKeys-unsigned.ipa | head -40
+          echo "--- Frameworks in app ---"
+          ls -la Payload/VoiceKeys.app/Frameworks || true
+          echo "--- Models in app ---"
+          ls -lh Payload/VoiceKeys.app/*.bin || true
 
       - name: Upload artifact
         if: success()
@@ -96,7 +114,7 @@ jobs:
             echo ""
             echo "### log tail"
             echo '```'
-            tail -n 60 build.log icon.log 2>/dev/null || true
+            tail -n 60 build.log icon.log model.log 2>/dev/null || true
             echo '```'
           } > issue.md
           gh issue create --title "构建失败 run #${{ github.run_number }}" --body-file issue.md || true
