@@ -30,9 +30,9 @@ jobs:
 
       - name: Prepare app icon
         run: |
-          python3 -m pip install --quiet pillow
+          set -o pipefail
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
-          python3 design/make_icon.py
+          python3 design/make_icon.py 2>&1 | tee icon.log
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -91,12 +91,12 @@ jobs:
             echo ""
             echo "### error lines"
             echo '```'
-            grep -n "error:" build.log | tail -60 || true
+            grep -n "error:" build.log icon.log 2>/dev/null | tail -60 || true
             echo '```'
             echo ""
             echo "### log tail"
             echo '```'
-            tail -n 100 build.log || true
+            tail -n 60 build.log icon.log 2>/dev/null || true
             echo '```'
           } > issue.md
           gh issue create --title "构建失败 run #${{ github.run_number }}" --body-file issue.md || true

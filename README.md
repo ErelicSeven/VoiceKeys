@@ -49,7 +49,6 @@ iOS 不允许键盘扩展自己弹出权限弹窗，请先打开「声写」App 
 
 ```bash
 brew install xcodegen
-python3 -m pip install pillow
 python3 design/make_icon.py
 xcodegen generate
 open VoiceKeys.xcodeproj   # 在 Xcode 里选自己的 Team 真机运行
@@ -62,7 +61,7 @@ App/        宿主 App（SwiftUI：权限向导 + 试说）
 Keyboard/   键盘扩展（UIInputViewController）
 Shared/     录音 + 语音识别引擎（SpeechEngine，宿主与键盘共用）
 Config/     Info.plist
-design/     App 图标生成脚本（CI 里运行并生成 png）
+design/     App 图标生成脚本（纯 Python 标准库，CI 里运行并生成 png）
 .github/workflows/build.yml   自动构建未签名 IPA
 project.yml XcodeGen 工程描述
 ```
