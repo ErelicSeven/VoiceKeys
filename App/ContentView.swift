@@ -13,6 +13,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 16) {
                 header
                 permissionCard
+                doubaoCard
                 stepsCard
                 testCard
             }
@@ -57,7 +58,7 @@ struct ContentView: View {
         .padding(.top, 8)
     }
 
-    // MARK: - 授权
+    // MARK: - 第 1 步 · 授权
 
     private var permissionCard: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -81,7 +82,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 Image(systemName: model.speechAuthorized ? "checkmark.circle.fill" : "circle")
                     .foregroundColor(model.speechAuthorized ? .green : .secondary)
-                Text("语音识别")
+                Text("语音识别（苹果引擎备用）")
                 Spacer()
                 speechActionView
             }
@@ -111,11 +112,82 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 添加键盘
+    // MARK: - 第 2 步 · 豆包语音识别
+
+    private var doubaoCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("第 2 步 · 豆包语音识别")
+                .font(.headline)
+            Text("当前状态：\(model.configSummary)")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+
+            Picker("识别引擎", selection: $model.engine) {
+                Text("豆包语音识别").tag("doubao")
+                Text("苹果系统识别").tag("apple")
+            }
+            .pickerStyle(.segmented)
+
+            if model.engine == "doubao" {
+                Text("新版控制台：填 API Key")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                TextField("X-Api-Key", text: $model.doubaoAPIKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+
+                Text("旧版控制台：填 APP ID + Access Token")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+                TextField("APP ID", text: $model.doubaoAppKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+                SecureField("Access Token", text: $model.doubaoAccessKey)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .textFieldStyle(.roundedBorder)
+
+                HStack {
+                    Text("Resource ID")
+                    Spacer()
+                    Picker("Resource ID", selection: $model.doubaoResourceId) {
+                        ForEach(model.resourceOptions) { item in
+                            Text(item.name).tag(item.id)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .labelsHidden()
+                }
+            }
+
+            Button("保存并发送到键盘") { model.sendConfigToKeyboard() }
+                .buttonStyle(.borderedProminent)
+
+            if !model.configMessage.isEmpty {
+                Text(model.configMessage)
+                    .font(.footnote)
+                    .foregroundColor(.green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("获取方式：火山引擎控制台开通「语音识别大模型」后，新版控制台在「API Key 管理」创建 API Key；旧版控制台在应用里看 APP ID 和 Access Token。Resource ID 必须和开通的模型版本一致。填好点上面的按钮，再切回输入框打开声写键盘，配置会自动导入。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: - 第 3 步 · 添加键盘
 
     private var stepsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("第 2 步 · 添加键盘")
+            Text("第 3 步 · 添加键盘")
                 .font(.headline)
             stepRow(1, "打开系统「设置 → 通用 → 键盘 → 键盘」")
             stepRow(2, "点「添加新键盘…」，选择「声写键盘」")
@@ -164,11 +236,11 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - 试说
+    // MARK: - 第 4 步 · 试说（苹果引擎）
 
     private var testCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("第 3 步 · 试说一句")
+            Text("第 4 步 · 试说一句（苹果系统识别）")
                 .font(.headline)
 
             Text(model.testText.isEmpty ? "点下方按钮说一句话，识别结果会显示在这里" : model.testText)
