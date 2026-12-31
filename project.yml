@@ -1,0 +1,57 @@
+name: VoiceKeys
+
+options:
+  bundleIdPrefix: com.erelickseven
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+    TARGETED_DEVICE_FAMILY: "1"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  VoiceKeys:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.erelickseven.voicekeys
+        INFOPLIST_FILE: Config/App-Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    dependencies:
+      - target: VoiceKeysKeyboard
+        embed: true
+
+  VoiceKeysKeyboard:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Keyboard
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.erelickseven.voicekeys.keyboard
+        INFOPLIST_FILE: Config/Keyboard-Info.plist
+        APPLICATION_EXTENSION_API_ONLY: "YES"
+
+schemes:
+  VoiceKeys:
+    build:
+      targets:
+        VoiceKeys: all
+        VoiceKeysKeyboard: all
+    run:
+      config: Debug
+    archive:
+      config: Release

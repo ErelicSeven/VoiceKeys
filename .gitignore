@@ -1,0 +1,17 @@
+# 构建产物
+build/
+DerivedData/
+build.log
+Payload/
+*.ipa
+
+# Xcode 用户数据
+xcuserdata/
+*.xcuserstate
+.DS_Store
+
+# CI 构建时由 design/AppIcon.b64 还原
+App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+
+# XcodeGen 生成（CI 中执行 xcodegen generate）
+VoiceKeys.xcodeproj/
