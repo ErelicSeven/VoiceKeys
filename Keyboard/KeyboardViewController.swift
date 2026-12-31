@@ -35,15 +35,16 @@ final class KeyboardViewController: UIInputViewController {
     private var capturedBytes = 0
     private var deleteTimer: Timer?
     private var appleFallback: DispatchWorkItem?
+    private var statusClearWork: DispatchWorkItem?
 
     // AI 润色后替换用
     private var lastCommittedText = ""
     private var committedToken = 0
     // 顶栏左右滑动移光标
-    private var cursorPanAccum: CGFloat = 0
+    private var cursorPanPoints: CGFloat = 0
+    private var cursorPanApplied: Int = 0
 
     private let defaults = UserDefaults.standard
-    private let defaultStatusText = "按住说话，松开上屏"
 
     /// 是否边识别边往输入框里上屏
     private var liveInsert: Bool {
@@ -54,7 +55,7 @@ final class KeyboardViewController: UIInputViewController {
         set { defaults.set(newValue, forKey: "vk.liveInsert") }
     }
 
-    /// 苹果系统识别语言：false = 中文，true = 英文
+    /// 苹果系统识别 / 本地 Whisper 的语言：false = 中文，true = 英文
     private var englishMode: Bool {
         get { defaults.bool(forKey: "vk.english") }
         set { defaults.set(newValue, forKey: "vk.english") }
@@ -135,23 +136,52 @@ final class KeyboardViewController: UIInputViewController {
         deleteTimer?.invalidate()
         deleteTimer = nil
         if utteranceActive || awaitingFinal || mode != .idle {
-            abortUtterance(message: defaultStatusText)
+            abortUtterance(message: "")
         }
     }
 
     private func updateHeightIfNeeded() {
         guard let hc = heightConstraint else { return }
-        // 内容固定需要 212pt；底部安全区（Home 指示条/系统底栏）按实际加上
-        let target = 212 + view.safeAreaInsets.bottom
+        // 内容固定需要 216pt；底部安全区（Home 指示条/系统底栏）按实际加上
+        let target = 216 + view.safeAreaInsets.bottom
         if abs(hc.constant - target) > 0.5 {
             hc.constant = target
         }
     }
 
+    // MARK: - 顶部状态提示（临时显示，几秒后自动消失）
+
+    private func clearStatus() {
+        statusClearWork?.cancel()
+        statusClearWork = nil
+        statusLabel.text = ""
+    }
+
+    /// 录音/识别过程中的状态，持续显示直到主动清除
+    private func setActiveStatus(_ text: String) {
+        statusClearWork?.cancel()
+        statusClearWork = nil
+        statusLabel.text = text
+    }
+
+    /// 临时提示，hold 秒后自动消失
+    private func showStatus(_ message: String, hold: TimeInterval = 1.8) {
+        statusClearWork?.cancel()
+        statusLabel.text = message
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self else { return }
+            if self.mode == .idle && !self.utteranceActive && !self.awaitingFinal {
+                self.statusLabel.text = ""
+            }
+        }
+        statusClearWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + hold, execute: work)
+    }
+
     // MARK: - 界面
 
     private func buildUI() {
-        let height = view.heightAnchor.constraint(equalToConstant: 212)
+        let height = view.heightAnchor.constraint(equalToConstant: 216)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
@@ -160,9 +190,10 @@ final class KeyboardViewController: UIInputViewController {
         view.backgroundColor = .clear
         view.isOpaque = false
 
-        // 顶栏：模型切换 + 状态 + 实时上屏 + 收起；整排左右滑动 = 移动输入框光标
+        // 顶栏：模型切换 + 光标滑动区 + 实时上屏开关 + 收起
+        // 整排（除按钮外）左右滑动 = 移动输入框光标
         let topPad = UIView()
-        topPad.heightAnchor.constraint(equalToConstant: 26).isActive = true
+        topPad.heightAnchor.constraint(equalToConstant: 30).isActive = true
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCursorPan(_:)))
         pan.delegate = self
         pan.maximumNumberOfTouches = 1
@@ -180,14 +211,31 @@ final class KeyboardViewController: UIInputViewController {
         modelButton.addTarget(self, action: #selector(cycleEngine), for: .touchUpInside)
         modelButton.accessibilityLabel = "切换识别模型"
 
-        statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        // 中间整块都是光标滑动区，状态文字只是浮在中间、平时为空
+        let padArea = UIView()
+        padArea.backgroundColor = .clear
+        padArea.translatesAutoresizingMaskIntoConstraints = false
+
+        statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.textColor = .secondaryLabel
         statusLabel.textAlignment = .center
         statusLabel.adjustsFontSizeToFitWidth = true
-        statusLabel.minimumScaleFactor = 0.65
+        statusLabel.minimumScaleFactor = 0.7
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        padArea.addSubview(statusLabel)
+        NSLayoutConstraint.activate([
+            statusLabel.leadingAnchor.constraint(equalTo: padArea.leadingAnchor, constant: 2),
+            statusLabel.trailingAnchor.constraint(equalTo: padArea.trailingAnchor, constant: -2),
+            statusLabel.centerYAnchor.constraint(equalTo: padArea.centerYAnchor),
+        ])
 
-        liveButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        liveButton.setImage(
+            UIImage(systemName: "text.insert", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+            for: .normal
+        )
+        liveButton.layer.cornerRadius = 8
         liveButton.addTarget(self, action: #selector(toggleLive), for: .touchUpInside)
+        liveButton.accessibilityLabel = "实时上屏"
 
         let hideButton = UIButton(type: .system)
         hideButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
@@ -195,10 +243,10 @@ final class KeyboardViewController: UIInputViewController {
         hideButton.accessibilityLabel = "收起键盘"
         hideButton.addTarget(self, action: #selector(handleHide), for: .touchUpInside)
 
-        let topStack = UIStackView(arrangedSubviews: [modelButton, statusLabel, liveButton, hideButton])
+        let topStack = UIStackView(arrangedSubviews: [modelButton, padArea, liveButton, hideButton])
         topStack.axis = .horizontal
-        topStack.alignment = .center
-        topStack.spacing = 6
+        topStack.alignment = .fill
+        topStack.spacing = 4
         topStack.translatesAutoresizingMaskIntoConstraints = false
         topPad.addSubview(topStack)
         NSLayoutConstraint.activate([
@@ -207,11 +255,11 @@ final class KeyboardViewController: UIInputViewController {
             topStack.topAnchor.constraint(equalTo: topPad.topAnchor),
             topStack.bottomAnchor.constraint(equalTo: topPad.bottomAnchor),
             modelButton.widthAnchor.constraint(equalToConstant: 54),
-            modelButton.heightAnchor.constraint(equalToConstant: 24),
-            hideButton.widthAnchor.constraint(equalToConstant: 30),
+            liveButton.widthAnchor.constraint(equalToConstant: 30),
+            hideButton.widthAnchor.constraint(equalToConstant: 28),
         ])
 
-        // 说话横条（按住 → 声波；上滑 → 取消；松手 → 发送），加高到 82pt
+        // 说话横条（按住 → 声波；上滑 → 取消；松手 → 发送），高 82pt
         talkButton.heightAnchor.constraint(equalToConstant: 82).isActive = true
         talkButton.addTarget(self, action: #selector(talkDown), for: .touchDown)
         talkButton.addTarget(self, action: #selector(talkUpInside), for: .touchUpInside)
@@ -301,12 +349,17 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
+    private func refreshLiveButton() {
+        let on = liveInsert
+        liveButton.tintColor = on ? .systemBlue : .secondaryLabel
+        liveButton.backgroundColor = on ? UIColor.systemBlue.withAlphaComponent(0.16) : .kbKey
+    }
+
     private func refreshUI() {
-        statusLabel.text = defaultStatusText
+        clearStatus()
         talkButton.apply(.idle)
         refreshModelButton()
-        liveButton.setTitle(liveInsert ? "实时上屏 开" : "实时上屏 关", for: .normal)
-        liveButton.setTitleColor(liveInsert ? .systemBlue : .secondaryLabel, for: .normal)
+        refreshLiveButton()
         langButton.setTitle(englishMode ? "EN" : "中", for: .normal)
         langButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
         langButton.setTitleColor(.systemBlue, for: .normal)
@@ -335,7 +388,7 @@ final class KeyboardViewController: UIInputViewController {
         defaults.set(raw, forKey: "vk.lastImport")
         refreshModelButton()
         if mode == .idle && !utteranceActive {
-            statusLabel.text = "已导入语音配置"
+            showStatus("已导入语音配置")
         }
     }
 
@@ -345,13 +398,13 @@ final class KeyboardViewController: UIInputViewController {
         capture.onReady = { [weak self] in
             guard let self = self else { return }
             if self.mode == .idle && !self.utteranceActive && self.statusLabel.text == "语音引擎准备中…" {
-                self.statusLabel.text = self.defaultStatusText
+                self.clearStatus()
             }
         }
         capture.onStarted = { [weak self] in
             guard let self = self else { return }
             if self.utteranceActive && self.mode == .latched {
-                self.statusLabel.text = "正在聆听… 再点一下结束"
+                self.setActiveStatus("正在聆听… 再点一下结束")
             }
         }
         capture.onAudio = { [weak self] data, rms in
@@ -482,7 +535,7 @@ final class KeyboardViewController: UIInputViewController {
         }
         if started {
             talkButton.apply(.listening)
-            statusLabel.text = "松开 发送 · 上滑 取消"
+            setActiveStatus("松开 发送 · 上滑 取消")
         } else {
             abortUtterance(message: "语音引擎还没准备好，请稍后再按")
         }
@@ -493,7 +546,7 @@ final class KeyboardViewController: UIInputViewController {
         mode = .idle
         awaitingFinal = true
         talkButton.apply(.finishing)
-        statusLabel.text = "识别中…"
+        setActiveStatus("识别中…")
         if capture.isCapturing {
             capture.stop()   // 同步触发 captureEnded("stopped")
         } else {
@@ -538,7 +591,7 @@ final class KeyboardViewController: UIInputViewController {
             }
         } else if !lastPartialText.isEmpty {
             finishWithText(lastPartialText)
-            statusLabel.text = "采集中断，已上屏已识别部分"
+            showStatus("采集中断，已上屏已识别部分", hold: 2.5)
         } else {
             failUtterance("麦克风采集失败：\(reason)")
         }
@@ -603,22 +656,22 @@ final class KeyboardViewController: UIInputViewController {
         talkButton.apply(.idle)
 
         if raw.isEmpty {
-            statusLabel.text = "没听清，再说一次"
+            showStatus("没听清，再说一次")
             return
         }
-        statusLabel.text = defaultStatusText
+        clearStatus()
 
         // 大模型润色（可选）：上屏后用润色结果替换刚写入的文本
         let cfg = polishConfig
         if cfg.isValid && !finalText.isEmpty {
-            statusLabel.text = "AI 润色中…"
+            setActiveStatus("AI 润色中…")
             TextPolisher.llmPolish(raw, config: cfg) { [weak self] polished in
                 guard let self = self, myToken == self.committedToken else { return }
                 if let polished = polished, !polished.isEmpty, polished != self.lastCommittedText {
                     self.replaceLastCommitted(with: polished)
                 }
                 if self.mode == .idle && !self.utteranceActive {
-                    self.statusLabel.text = self.defaultStatusText
+                    self.clearStatus()
                 }
             }
         }
@@ -647,7 +700,11 @@ final class KeyboardViewController: UIInputViewController {
         doubaoBuffer.removeAll()
         whisperPCM.removeAll()
         talkButton.apply(.idle)
-        statusLabel.text = message
+        if message.isEmpty {
+            clearStatus()
+        } else {
+            showStatus(message, hold: 3.0)
+        }
     }
 
     /// 把输入框里「上一次实时上屏的临时文字」替换成新的文字（只改变化的尾巴，减少闪烁）。
@@ -707,26 +764,26 @@ final class KeyboardViewController: UIInputViewController {
         refreshModelButton()
         switch next {
         case .doubao:
-            statusLabel.text = "识别引擎：豆包"
+            showStatus("识别引擎：豆包")
         case .whisper:
-            statusLabel.text = "识别引擎：本地 Whisper（需「声写」App 在后台）"
+            showStatus("识别引擎：本地 Whisper（保持「声写」App 在后台）", hold: 2.6)
         case .apple:
-            statusLabel.text = "识别引擎：苹果系统"
+            showStatus("识别引擎：苹果系统")
         }
     }
 
     @objc private func toggleLive() {
         guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
         liveInsert.toggle()
-        liveButton.setTitle(liveInsert ? "实时上屏 开" : "实时上屏 关", for: .normal)
-        liveButton.setTitleColor(liveInsert ? .systemBlue : .secondaryLabel, for: .normal)
+        refreshLiveButton()
+        showStatus(liveInsert ? "实时上屏：开" : "实时上屏：关", hold: 1.2)
     }
 
     @objc private func toggleLanguage() {
         guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
         englishMode.toggle()
         langButton.setTitle(englishMode ? "EN" : "中", for: .normal)
-        statusLabel.text = englishMode ? "识别语言：English" : "识别语言：中文"
+        showStatus(englishMode ? "识别语言：English" : "识别语言：中文", hold: 1.4)
     }
 
     @objc private func punctTapped(_ sender: UIButton) {
@@ -767,22 +824,40 @@ final class KeyboardViewController: UIInputViewController {
         guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
         switch gesture.state {
         case .began:
-            cursorPanAccum = 0
+            cursorPanPoints = 0
+            cursorPanApplied = 0
         case .changed:
             let dx = gesture.translation(in: view).x
             gesture.setTranslation(.zero, in: view)
-            cursorPanAccum += dx
-            let step: CGFloat = 14
-            while cursorPanAccum >= step {
-                textDocumentProxy.adjustTextPosition(byCharacterOffset: 1)
-                cursorPanAccum -= step
+            cursorPanPoints += dx
+            // 约 6pt 移动一个字符，手指一动光标立刻跟
+            let desired = Int((cursorPanPoints / 6.0).rounded(.towardZero))
+            applyCursorDelta(desired - cursorPanApplied)
+            cursorPanApplied = desired
+        case .ended, .cancelled:
+            // 快速滑一下：按速度再补几个字符
+            if gesture.state == .ended {
+                let v = gesture.velocity(in: view).x
+                if abs(v) > 450 {
+                    let extra = max(-8, min(8, Int(v / 450)))
+                    applyCursorDelta(extra)
+                }
             }
-            while cursorPanAccum <= -step {
-                textDocumentProxy.adjustTextPosition(byCharacterOffset: -1)
-                cursorPanAccum += step
-            }
+            cursorPanPoints = 0
+            cursorPanApplied = 0
         default:
-            cursorPanAccum = 0
+            break
+        }
+    }
+
+    private func applyCursorDelta(_ delta: Int) {
+        guard delta != 0 else { return }
+        let proxy = textDocumentProxy
+        let step = delta > 0 ? 1 : -1
+        var remaining = abs(delta)
+        while remaining > 0 {
+            proxy.adjustTextPosition(byCharacterOffset: step)
+            remaining -= 1
         }
     }
 
@@ -808,7 +883,7 @@ final class KeyboardViewController: UIInputViewController {
             // 轻点一下：锁定连续识别，再点一下结束
             if utteranceActive {
                 mode = .latched
-                statusLabel.text = "正在聆听… 再点一下结束"
+                setActiveStatus("正在聆听… 再点一下结束")
             }
         } else {
             stopAndCommit()
@@ -829,7 +904,7 @@ final class KeyboardViewController: UIInputViewController {
     private func cancelZoneChanged(_ cancelling: Bool) {
         guard mode == .held, utteranceActive else { return }
         talkButton.apply(cancelling ? .cancelling : .listening)
-        statusLabel.text = cancelling ? "松开 取消" : "松开 发送 · 上滑 取消"
+        setActiveStatus(cancelling ? "松开 取消" : "松开 发送 · 上滑 取消")
     }
 
     private func cancelListening() {
