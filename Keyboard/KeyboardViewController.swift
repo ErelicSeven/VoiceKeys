@@ -66,7 +66,6 @@ final class KeyboardViewController: UIInputViewController {
         )
     }
 
-    private let placeholderText = "识别结果会显示在这里"
     private let puncts = ["，", "。", "？", "！"]
     private let doubaoPacketBytes = 6400   // 200ms @ 16kHz/16bit 单声道
     private let maxUtteranceBytes = 16000 * 2 * 55
@@ -74,9 +73,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - 界面控件
 
     private let statusLabel = UILabel()
-    private let previewLabel = UILabel()
-    private let micButton = MicButton()
-    private let captionLabel = UILabel()
+    private let talkButton = TalkButton()
     private let liveButton = UIButton(type: .system)
     private let langButton = UIButton(type: .system)
     private let deleteButton = UIButton(type: .system)
@@ -120,8 +117,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func updateHeightIfNeeded() {
         guard let hc = heightConstraint else { return }
-        // 内容固定需要 262pt；底部安全区（Home 指示条/系统底栏）按实际加上
-        let target = 262 + view.safeAreaInsets.bottom
+        // 内容固定需要 190pt；底部安全区（Home 指示条/系统底栏）按实际加上
+        let target = 190 + view.safeAreaInsets.bottom
         if abs(hc.constant - target) > 0.5 {
             hc.constant = target
         }
@@ -130,23 +127,16 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - 界面
 
     private func buildUI() {
-        let height = view.heightAnchor.constraint(equalToConstant: 262)
+        let height = view.heightAnchor.constraint(equalToConstant: 190)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
 
-        // 关键：透明背景，透出系统键盘容器自己的圆角材质（iOS 26 是圆角玻璃底板），
-        // 顶部/底部和系统容器连成一体，不再出现“白边 + 灰块”的断层。
+        // 透明背景，透出系统键盘容器自己的圆角材质（iOS 26 是圆角玻璃底板）
         view.backgroundColor = .clear
         view.isOpaque = false
 
-        // 顶栏：地球键 + 状态 + 实时上屏开关 + 收起
-        let globeButton = UIButton(type: .system)
-        globeButton.setImage(UIImage(systemName: "globe"), for: .normal)
-        globeButton.tintColor = .label
-        globeButton.accessibilityLabel = "切换输入法"
-        globeButton.addTarget(self, action: #selector(handleGlobe), for: .touchUpInside)
-
+        // 顶栏：状态 + 实时上屏开关 + 收起（切换输入法由系统底部的地球键负责）
         statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
         statusLabel.textColor = .secondaryLabel
         statusLabel.textAlignment = .center
@@ -162,54 +152,24 @@ final class KeyboardViewController: UIInputViewController {
         hideButton.accessibilityLabel = "收起键盘"
         hideButton.addTarget(self, action: #selector(handleHide), for: .touchUpInside)
 
-        let topBar = UIStackView(arrangedSubviews: [globeButton, statusLabel, liveButton, hideButton])
+        let topBar = UIStackView(arrangedSubviews: [statusLabel, liveButton, hideButton])
         topBar.axis = .horizontal
         topBar.alignment = .center
         topBar.spacing = 6
         topBar.heightAnchor.constraint(equalToConstant: 28).isActive = true
-        globeButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
         hideButton.widthAnchor.constraint(equalToConstant: 32).isActive = true
 
-        // 识别预览框
-        let previewBox = UIView()
-        applyCardStyle(previewBox, radius: 10)
-        previewLabel.font = .systemFont(ofSize: 15)
-        previewLabel.numberOfLines = 2
-        previewLabel.translatesAutoresizingMaskIntoConstraints = false
-        previewBox.addSubview(previewLabel)
-        NSLayoutConstraint.activate([
-            previewLabel.leadingAnchor.constraint(equalTo: previewBox.leadingAnchor, constant: 10),
-            previewLabel.trailingAnchor.constraint(equalTo: previewBox.trailingAnchor, constant: -10),
-            previewLabel.centerYAnchor.constraint(equalTo: previewBox.centerYAnchor),
-            previewLabel.topAnchor.constraint(greaterThanOrEqualTo: previewBox.topAnchor, constant: 4),
-            previewLabel.bottomAnchor.constraint(lessThanOrEqualTo: previewBox.bottomAnchor, constant: -4),
-            previewBox.heightAnchor.constraint(equalToConstant: 44),
-        ])
+        // 说话横条（按住 → 声波；上滑 → 取消；松手 → 发送）
+        talkButton.heightAnchor.constraint(equalToConstant: 56).isActive = true
+        talkButton.addTarget(self, action: #selector(talkDown), for: .touchDown)
+        talkButton.addTarget(self, action: #selector(talkUpInside), for: .touchUpInside)
+        talkButton.addTarget(self, action: #selector(talkUpOutside), for: .touchUpOutside)
+        talkButton.addTarget(self, action: #selector(talkCancelled), for: .touchCancel)
+        talkButton.onCancelZoneChange = { [weak self] cancelling in
+            self?.cancelZoneChanged(cancelling)
+        }
 
-        // 麦克风
-        micButton.widthAnchor.constraint(equalToConstant: 58).isActive = true
-        micButton.heightAnchor.constraint(equalToConstant: 58).isActive = true
-        micButton.addTarget(self, action: #selector(micDown), for: .touchDown)
-        micButton.addTarget(self, action: #selector(micUpInside), for: .touchUpInside)
-        micButton.addTarget(self, action: #selector(micUpOutside), for: .touchUpOutside)
-        micButton.addTarget(self, action: #selector(micCancelled), for: .touchCancel)
-
-        captionLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        captionLabel.textColor = .secondaryLabel
-        captionLabel.textAlignment = .center
-
-        let micColumn = UIStackView(arrangedSubviews: [micButton, captionLabel])
-        micColumn.axis = .vertical
-        micColumn.alignment = .center
-        micColumn.spacing = 2
-
-        let micRow = UIStackView(arrangedSubviews: [micColumn])
-        micRow.axis = .horizontal
-        micRow.alignment = .center
-        micRow.distribution = .equalCentering
-        micRow.heightAnchor.constraint(equalToConstant: 78).isActive = true
-
-        // 标点 + 中英切换
+        // 标点 + 退格（退格从底栏挪到最右边）
         var toolViews: [UIView] = []
         for (index, punct) in puncts.enumerated() {
             let button = makeKeyButton(punct)
@@ -217,8 +177,12 @@ final class KeyboardViewController: UIInputViewController {
             button.addTarget(self, action: #selector(punctTapped(_:)), for: .touchUpInside)
             toolViews.append(button)
         }
-        langButton.addTarget(self, action: #selector(toggleLanguage), for: .touchUpInside)
-        toolViews.append(langButton)
+        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
+        deleteButton.tintColor = .kbKeyText
+        applyCardStyle(deleteButton, radius: 8)
+        deleteButton.addTarget(self, action: #selector(deleteDown), for: .touchDown)
+        deleteButton.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        toolViews.append(deleteButton)
 
         let toolsRow = UIStackView(arrangedSubviews: toolViews)
         toolsRow.axis = .horizontal
@@ -226,12 +190,8 @@ final class KeyboardViewController: UIInputViewController {
         toolsRow.distribution = .fillEqually
         toolsRow.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        // 底栏：退格 / 空格 / 换行
-        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
-        deleteButton.tintColor = .kbKeyText
-        applyCardStyle(deleteButton, radius: 8)
-        deleteButton.addTarget(self, action: #selector(deleteDown), for: .touchDown)
-        deleteButton.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        // 底栏：中英切换 / 空格 / 换行（和退格换了个位置）
+        langButton.addTarget(self, action: #selector(toggleLanguage), for: .touchUpInside)
 
         let spaceButton = makeKeyButton("空格")
         spaceButton.addTarget(self, action: #selector(spaceTapped), for: .touchUpInside)
@@ -239,16 +199,16 @@ final class KeyboardViewController: UIInputViewController {
         let returnButton = makeKeyButton("换行")
         returnButton.addTarget(self, action: #selector(returnTapped), for: .touchUpInside)
 
-        let bottomRow = UIStackView(arrangedSubviews: [deleteButton, spaceButton, returnButton])
+        let bottomRow = UIStackView(arrangedSubviews: [langButton, spaceButton, returnButton])
         bottomRow.axis = .horizontal
         bottomRow.spacing = 5
         bottomRow.distribution = .fill
         bottomRow.heightAnchor.constraint(equalToConstant: 44).isActive = true
-        spaceButton.widthAnchor.constraint(equalTo: deleteButton.widthAnchor, multiplier: 2.4).isActive = true
-        returnButton.widthAnchor.constraint(equalTo: deleteButton.widthAnchor, multiplier: 1.4).isActive = true
+        spaceButton.widthAnchor.constraint(equalTo: langButton.widthAnchor, multiplier: 2.5).isActive = true
+        returnButton.widthAnchor.constraint(equalTo: langButton.widthAnchor, multiplier: 1.35).isActive = true
 
         // 根布局（顶部对齐，底部留白由透明背景透出系统材质）
-        let root = UIStackView(arrangedSubviews: [topBar, previewBox, micRow, toolsRow, bottomRow])
+        let root = UIStackView(arrangedSubviews: [topBar, talkButton, toolsRow, bottomRow])
         root.axis = .vertical
         root.spacing = 6
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -280,10 +240,8 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func refreshUI() {
-        previewLabel.text = placeholderText
-        previewLabel.textColor = .tertiaryLabel
         statusLabel.text = "按住说话，松开上屏"
-        captionLabel.text = "按住说话"
+        talkButton.apply(.idle)
         liveButton.setTitle(liveInsert ? "实时上屏 开" : "实时上屏 关", for: .normal)
         liveButton.setTitleColor(liveInsert ? .systemBlue : .secondaryLabel, for: .normal)
         langButton.setTitle(englishMode ? "EN" : "中", for: .normal)
@@ -307,7 +265,9 @@ final class KeyboardViewController: UIInputViewController {
         if let v = obj["accessKey"] as? String { defaults.set(v, forKey: "vk.doubao.accessKey") }
         if let v = obj["resourceId"] as? String, !v.isEmpty { defaults.set(v, forKey: "vk.doubao.resourceId") }
         defaults.set(raw, forKey: "vk.lastImport")
-        statusLabel.text = "已导入语音配置"
+        if mode == .idle && !utteranceActive {
+            statusLabel.text = "已导入语音配置"
+        }
     }
 
     // MARK: - 录音回调
@@ -321,11 +281,12 @@ final class KeyboardViewController: UIInputViewController {
         }
         capture.onStarted = { [weak self] in
             guard let self = self else { return }
-            if self.utteranceActive {
-                self.statusLabel.text = self.engineKind == .doubao ? "正在聆听（豆包）…" : "正在聆听…"
+            if self.utteranceActive && self.mode == .latched {
+                self.statusLabel.text = "正在聆听… 再点一下结束"
             }
         }
         capture.onAudio = { [weak self] data, rms in
+            self?.talkButton.setLevel(rms)
             self?.handleAudio(data, rms: rms)
         }
         capture.onEnded = { [weak self] reason in
@@ -368,7 +329,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - 识别开始 / 结束
 
     private func beginUtterance() {
-        // 按下麦克风时再试一次导入，确保刚在 App 里发送的配置立刻生效
+        // 按下时再试一次导入，确保刚在 App 里发送的配置立刻生效
         importConfigIfNeeded()
         guard hasFullAccess else {
             abortUtterance(message: "请到 设置 → 通用 → 键盘 → 声写键盘 打开「允许完全访问」")
@@ -434,17 +395,13 @@ final class KeyboardViewController: UIInputViewController {
         }
 
         utteranceActive = true
-        previewLabel.text = "…"
-        previewLabel.textColor = .secondaryLabel
-
         let started = capture.start()
         if kind == .doubao {
             asrClient?.start()
         }
         if started {
-            micButton.setRecording(true)
-            captionLabel.text = "松开上屏"
-            statusLabel.text = kind == .doubao ? "正在聆听（豆包）…" : "正在聆听…"
+            talkButton.apply(.listening)
+            statusLabel.text = "松开 发送 · 上滑 取消"
         } else {
             abortUtterance(message: "语音引擎还没准备好，请稍后再按")
         }
@@ -454,8 +411,7 @@ final class KeyboardViewController: UIInputViewController {
         guard utteranceActive else { return }
         mode = .idle
         awaitingFinal = true
-        micButton.setRecording(false)
-        captionLabel.text = "识别中…"
+        talkButton.apply(.finishing)
         statusLabel.text = "识别中…"
         if capture.isCapturing {
             capture.stop()   // 同步触发 captureEnded("stopped")
@@ -492,8 +448,6 @@ final class KeyboardViewController: UIInputViewController {
     private func handlePartial(_ text: String) {
         guard utteranceActive else { return }
         lastPartialText = text
-        previewLabel.text = text.isEmpty ? "…" : text
-        previewLabel.textColor = .label
         if liveInsert {
             replaceLive(with: text)
         }
@@ -538,15 +492,10 @@ final class KeyboardViewController: UIInputViewController {
         speechRequest = nil
         doubaoBuffer.removeAll()
         liveInserted = ""
-        micButton.setRecording(false)
-        captionLabel.text = "按住说话"
+        talkButton.apply(.idle)
         if text.isEmpty {
-            previewLabel.text = placeholderText
-            previewLabel.textColor = .tertiaryLabel
             statusLabel.text = "没听清，再说一次"
         } else {
-            previewLabel.text = text
-            previewLabel.textColor = .label
             statusLabel.text = "已上屏"
         }
     }
@@ -572,10 +521,7 @@ final class KeyboardViewController: UIInputViewController {
         removeLiveInserted()
         liveInserted = ""
         doubaoBuffer.removeAll()
-        micButton.setRecording(false)
-        captionLabel.text = "按住说话"
-        previewLabel.text = placeholderText
-        previewLabel.textColor = .tertiaryLabel
+        talkButton.apply(.idle)
         statusLabel.text = message
     }
 
@@ -606,10 +552,6 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     // MARK: - 按钮事件
-
-    @objc private func handleGlobe() {
-        advanceToNextInputMode()
-    }
 
     @objc private func handleHide() {
         dismissKeyboard()
@@ -661,9 +603,9 @@ final class KeyboardViewController: UIInputViewController {
         deleteTimer = nil
     }
 
-    // MARK: - 麦克风按钮
+    // MARK: - 说话横条
 
-    @objc private func micDown() {
+    @objc private func talkDown() {
         switch mode {
         case .idle:
             if awaitingFinal { return }
@@ -677,28 +619,34 @@ final class KeyboardViewController: UIInputViewController {
         }
     }
 
-    @objc private func micUpInside() {
+    @objc private func talkUpInside() {
         guard mode == .held else { return }
         if ProcessInfo.processInfo.systemUptime - downTime < 0.35 {
-            // 轻点一下：锁定连续识别，再点一次结束
+            // 轻点一下：锁定连续识别，再点一下结束
             if utteranceActive {
                 mode = .latched
-                captionLabel.text = "再点一下结束"
-                statusLabel.text = "正在聆听…（点按结束）"
+                statusLabel.text = "正在聆听… 再点一下结束"
             }
         } else {
             stopAndCommit()
         }
     }
 
-    @objc private func micUpOutside() {
+    @objc private func talkUpOutside() {
         guard mode == .held else { return }
         cancelListening()
     }
 
-    @objc private func micCancelled() {
+    @objc private func talkCancelled() {
         guard mode == .held else { return }
         cancelListening()
+    }
+
+    /// 手指进入/离开「上滑取消」区域
+    private func cancelZoneChanged(_ cancelling: Bool) {
+        guard mode == .held, utteranceActive else { return }
+        talkButton.apply(cancelling ? .cancelling : .listening)
+        statusLabel.text = cancelling ? "松开 取消" : "松开 发送 · 上滑 取消"
     }
 
     private func cancelListening() {
