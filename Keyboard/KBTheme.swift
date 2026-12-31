@@ -2,15 +2,7 @@ import UIKit
 
 extension UIColor {
 
-    /// 键盘底色
-    static let kbBackground = UIColor { trait in
-        if trait.userInterfaceStyle == .dark {
-            return UIColor(red: 0.11, green: 0.11, blue: 0.12, alpha: 1)
-        }
-        return UIColor(red: 0.82, green: 0.84, blue: 0.87, alpha: 1)
-    }
-
-    /// 按键底色
+    /// 按键底色（键盘背景用透明，透出系统自带的圆角材质，避免和系统容器“脱节”）
     static let kbKey = UIColor { trait in
         if trait.userInterfaceStyle == .dark {
             return UIColor(red: 0.27, green: 0.27, blue: 0.29, alpha: 1)
