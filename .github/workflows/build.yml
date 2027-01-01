@@ -34,19 +34,15 @@ jobs:
           mkdir -p App/Assets.xcassets/AppIcon.appiconset
           python3 design/make_icon.py 2>&1 | tee icon.log
 
-      - name: Download whisper model + xcframework
+      - name: Download SenseVoice model
         run: |
           set -o pipefail
-          mkdir -p App/Models Frameworks
-          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/ggml-small-q5_1.bin \
-            https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin 2>&1 | tee model.log
-          curl -L --fail --retry 3 --retry-delay 3 -o /tmp/whisper-xcf.zip \
-            https://github.com/ggml-org/whisper.cpp/releases/download/v1.7.5/whisper-v1.7.5-xcframework.zip 2>&1 | tee -a model.log
-          rm -rf /tmp/whisper-xcf Frameworks/whisper.xcframework
-          unzip -q /tmp/whisper-xcf.zip -d /tmp/whisper-xcf
-          cp -R /tmp/whisper-xcf/build-apple/whisper.xcframework Frameworks/
+          mkdir -p App/Models
+          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/model.int8.onnx \
+            https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/model.int8.onnx 2>&1 | tee model.log
+          curl -L --fail --retry 3 --retry-delay 3 -o App/Models/tokens.txt \
+            https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/tokens.txt 2>&1 | tee -a model.log
           ls -lh App/Models
-          ls -la Frameworks/whisper.xcframework
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -78,7 +74,7 @@ jobs:
           echo "--- Frameworks in app ---"
           ls -la Payload/VoiceKeys.app/Frameworks || true
           echo "--- Models in app ---"
-          ls -lh Payload/VoiceKeys.app/*.bin || true
+          ls -lh Payload/VoiceKeys.app/*.onnx Payload/VoiceKeys.app/tokens.txt 2>/dev/null || ls -lh Payload/VoiceKeys.app | head -30
 
       - name: Upload artifact
         if: success()

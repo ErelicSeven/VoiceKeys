@@ -7,6 +7,11 @@ options:
   createIntermediateGroups: true
   developmentLanguage: zh-Hans
 
+packages:
+  sherpa-onnx:
+    url: https://github.com/k2-fsa/sherpa-onnx
+    exactVersion: "1.13.8"
+
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -14,8 +19,8 @@ settings:
     CODE_SIGNING_REQUIRED: "NO"
     CODE_SIGN_IDENTITY: ""
     TARGETED_DEVICE_FAMILY: "1"
-    MARKETING_VERSION: "1.3.2"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "1.4.0"
+    CURRENT_PROJECT_VERSION: "8"
 
 targets:
   VoiceKeys:
@@ -32,10 +37,9 @@ targets:
     dependencies:
       - target: VoiceKeysKeyboard
         embed: true
-      # CI 构建时下载的 whisper.cpp 预编译 xcframework（whisper.cpp 官方 release v1.7.5）
-      - framework: Frameworks/whisper.xcframework
-        embed: true
-        codeSign: false
+      # 本地语音识别：sherpa-onnx（内置 SenseVoice 多语种模型支持）
+      - package: sherpa-onnx
+        product: sherpa-onnx
 
   VoiceKeysKeyboard:
     type: app-extension

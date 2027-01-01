@@ -1,18 +1,18 @@
 import Foundation
 import AVFoundation
 import Network
-import whisper
+import SherpaOnnx
 
-/// 宿主 App 内的本地 Whisper 服务：
+/// 宿主 App 内的本地语音识别服务：
 /// - 简易 HTTP 服务器（127.0.0.1:8765），给键盘扩展调用
-/// - whisper.cpp 跑打包在 App 里的 Whisper Small（多语种）模型
+/// - sherpa-onnx 跑打包在 App 里的 SenseVoice-Small 多语种模型（int8，约 240MB，离线，自带标点/逆文本归一化）
 /// - 静音循环播放让 App 能常驻后台（需要 App 的 UIBackgroundModes=audio）
 final class LocalWhisperServer {
 
     static let shared = LocalWhisperServer()
     static let port: UInt16 = 8765
 
-    private let queue = DispatchQueue(label: "voicekeys.whisper.server")
+    private let queue = DispatchQueue(label: "voicekeys.localasr.server")
     private var listener: NWListener?
     private var keeper: SilentAudioKeeper?
     private(set) var isRunning = false
@@ -100,7 +100,7 @@ final class LocalWhisperServer {
         let path = parts.count > 1 ? parts[1] : "/"
 
         if method == "GET" && path.hasPrefix("/ping") {
-            sendJSON(conn, status: "200 OK", object: ["ok": true, "model": WhisperRunner.shared.hasModel])
+            sendJSON(conn, status: "200 OK", object: ["ok": true, "model": LocalModelRunner.shared.hasModel])
             return
         }
 
@@ -115,12 +115,12 @@ final class LocalWhisperServer {
                     }
                 }
             }
-            WhisperRunner.shared.transcribe(pcm: body, language: lang) { [weak self] text in
+            LocalModelRunner.shared.transcribe(pcm: body, language: lang) { [weak self] text in
                 guard let self = self else { return }
                 if let text = text {
                     self.sendJSON(conn, status: "200 OK", object: ["text": text])
                 } else {
-                    self.sendJSON(conn, status: "500 Internal Server Error", object: ["error": "whisper failed"])
+                    self.sendJSON(conn, status: "500 Internal Server Error", object: ["error": "asr failed"])
                 }
             }
             return
@@ -143,19 +143,23 @@ final class LocalWhisperServer {
     }
 }
 
-// MARK: - whisper.cpp
+// MARK: - sherpa-onnx + SenseVoice
 
-final class WhisperRunner {
+final class LocalModelRunner {
 
-    static let shared = WhisperRunner()
-    static let modelName = "ggml-small-q5_1"
+    static let shared = LocalModelRunner()
+    static let modelFile = "model.int8"
+    static let tokensFile = "tokens"
 
-    private let queue = DispatchQueue(label: "voicekeys.whisper.run", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "voicekeys.localasr.run", qos: .userInitiated)
+    // 识别器按语言缓存（SenseVoice 的语言提示在初始化时指定）
+    private var recognizers: [String: SherpaOnnxOfflineRecognizer] = [:]
 
     private init() {}
 
     var hasModel: Bool {
-        Bundle.main.path(forResource: Self.modelName, ofType: "bin") != nil
+        Bundle.main.path(forResource: Self.modelFile, ofType: "onnx") != nil
+            && Bundle.main.path(forResource: Self.tokensFile, ofType: "txt") != nil
     }
 
     /// 阻塞式识别（在后台队列执行），完成后主线程回调文本；失败回调 nil。
@@ -168,8 +172,43 @@ final class WhisperRunner {
         }
     }
 
+    private func recognizer(for language: String) -> SherpaOnnxOfflineRecognizer? {
+        let key: String
+        if language.hasPrefix("zh") {
+            key = "zh"
+        } else if language.hasPrefix("en") {
+            key = "en"
+        } else {
+            key = "auto"
+        }
+        if let cached = recognizers[key] {
+            return cached
+        }
+        guard let modelPath = Bundle.main.path(forResource: Self.modelFile, ofType: "onnx"),
+              let tokensPath = Bundle.main.path(forResource: Self.tokensFile, ofType: "txt") else {
+            return nil
+        }
+        let sv = sherpaOnnxOfflineSenseVoiceModelConfig(
+            model: modelPath,
+            language: key == "auto" ? "" : key,
+            useInverseTextNormalization: true
+        )
+        let mc = sherpaOnnxOfflineModelConfig(
+            tokens: tokensPath,
+            numThreads: min(4, ProcessInfo.processInfo.processorCount),
+            provider: "cpu",
+            debug: 0,
+            senseVoice: sv
+        )
+        let fc = sherpaOnnxFeatureConfig(sampleRate: 16000, featureDim: 80)
+        var config = sherpaOnnxOfflineRecognizerConfig(featConfig: fc, modelConfig: mc)
+        let rec = SherpaOnnxOfflineRecognizer(config: &config)
+        recognizers[key] = rec
+        return rec
+    }
+
     private func run(pcm: Data, language: String) -> String? {
-        guard let path = Bundle.main.path(forResource: Self.modelName, ofType: "bin") else { return nil }
+        guard let rec = recognizer(for: language) else { return nil }
         let n = pcm.count / 2
         guard n > 0 else { return "" }
 
@@ -182,46 +221,8 @@ final class WhisperRunner {
             samples[i] = Float(v) / 32768.0
         }
 
-        var cparams = whisper_context_default_params()
-        cparams.use_gpu = false
-        guard let ctx = whisper_init_from_file_with_params(path, cparams) else { return nil }
-        defer { whisper_free(ctx) }
-
-        var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
-        params.print_realtime = false
-        params.print_progress = false
-        params.print_timestamps = false
-        params.print_special = false
-        params.no_timestamps = true
-        params.no_context = true
-        params.n_threads = Int32(min(4, ProcessInfo.processInfo.processorCount))
-        let langPtr = strdup(language)
-        params.language = UnsafePointer(langPtr)
-        defer { free(langPtr) }
-
-        // 中文场景用提示词引导输出简体中文 + 标点
-        var promptPtr: UnsafeMutablePointer<CChar>? = nil
-        if language.hasPrefix("zh") {
-            promptPtr = strdup("以下是普通话的句子，请使用简体中文和标点符号。")
-            params.initial_prompt = UnsafePointer(promptPtr)
-        }
-        defer { if let p = promptPtr { free(p) } }
-
-        let rc: Int32 = samples.withUnsafeBufferPointer { buf in
-            whisper_full(ctx, params, buf.baseAddress, Int32(n))
-        }
-        guard rc == 0 else { return nil }
-
-        var out = ""
-        let segs = whisper_full_n_segments(ctx)
-        if segs > 0 {
-            for i in 0..<segs {
-                if let c = whisper_full_get_segment_text(ctx, i) {
-                    out += String(cString: c)
-                }
-            }
-        }
-        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+        let result = rec.decode(samples: samples, sampleRate: 16000)
+        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
