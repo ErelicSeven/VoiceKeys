@@ -55,7 +55,7 @@ final class KeyboardViewController: UIInputViewController {
         set { defaults.set(newValue, forKey: "vk.liveInsert") }
     }
 
-    /// 苹果系统识别 / 本地 Whisper 的语言：false = 中文，true = 英文
+    /// 苹果系统识别 / 本地模型的语言：false = 中文，true = 英文
     private var englishMode: Bool {
         get { defaults.bool(forKey: "vk.english") }
         set { defaults.set(newValue, forKey: "vk.english") }
@@ -87,6 +87,16 @@ final class KeyboardViewController: UIInputViewController {
             apiKey: defaults.string(forKey: "vk.polishAPIKey") ?? "",
             model: defaults.string(forKey: "vk.polishModel") ?? ""
         )
+    }
+
+    /// 用户词库（热词）
+    private var hotwords: [String] {
+        HotwordCorrector.parse(defaults.string(forKey: "vk.hotwords") ?? "")
+    }
+
+    private var hotwordFixEnabled: Bool {
+        if defaults.object(forKey: "vk.hotwordFix") == nil { return true }
+        return defaults.bool(forKey: "vk.hotwordFix")
     }
 
     private let puncts = ["，", "。", "？", "！"]
@@ -455,6 +465,8 @@ final class KeyboardViewController: UIInputViewController {
         if let v = obj["polishBaseURL"] as? String { defaults.set(v, forKey: "vk.polishBaseURL") }
         if let v = obj["polishAPIKey"] as? String { defaults.set(v, forKey: "vk.polishAPIKey") }
         if let v = obj["polishModel"] as? String { defaults.set(v, forKey: "vk.polishModel") }
+        if let v = obj["hotwords"] as? String { defaults.set(v, forKey: "vk.hotwords") }
+        if let v = obj["hotwordFix"] as? String { defaults.set(v == "1", forKey: "vk.hotwordFix") }
         defaults.set(raw, forKey: "vk.lastImport")
         refreshModelButton()
         if mode == .idle && !utteranceActive {
@@ -653,9 +665,16 @@ final class KeyboardViewController: UIInputViewController {
                     guard let self = self, self.utteranceActive else { return }
                     switch result {
                     case .success(let text):
-                        self.finishWithText(text)
+                        // 按用户词库纠正同音错字（如“张珊”→“张三”）
+                        let fixed: String
+                        if self.hotwordFixEnabled && !text.isEmpty {
+                            fixed = HotwordCorrector.correct(text, hotwords: self.hotwords)
+                        } else {
+                            fixed = text
+                        }
+                        self.finishWithText(fixed)
                     case .failure:
-                        self.failUtterance("本地 Whisper 不可用：请先打开「声写」App 并留在后台，再试一次")
+                        self.failUtterance("本地模型不可用：请先打开「声写」App 并留在后台，再试一次")
                     }
                 }
             }
@@ -836,7 +855,7 @@ final class KeyboardViewController: UIInputViewController {
         case .doubao:
             showStatus("识别引擎：豆包")
         case .whisper:
-            showStatus("识别引擎：本地 Whisper（保持「声写」App 在后台）", hold: 2.6)
+            showStatus("识别引擎：本地模型（保持「声写」App 在后台）", hold: 2.6)
         case .apple:
             showStatus("识别引擎：苹果系统")
         }
