@@ -96,7 +96,11 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - 界面控件
 
+    private let padControl = CursorPadControl()   // 顶栏整排：既是按钮容器，也是空白处滑动移光标区域
     private let statusLabel = UILabel()
+    private let hintIcon = UIImageView()
+    private let hintLeft = UIImageView()
+    private let hintRight = UIImageView()
     private let modelButton = UIButton(type: .system)
     private let talkButton = TalkButton()
     private let liveButton = UIButton(type: .system)
@@ -129,6 +133,12 @@ final class KeyboardViewController: UIInputViewController {
         super.viewWillAppear(animated)
         // 键盘每次弹出都尝试从剪贴板导入配置（宿主 App 点「保存并发送到键盘」后，键盘不一定会重新 viewDidLoad）
         importConfigIfNeeded()
+        startHintPulse()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startHintPulse()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -142,8 +152,8 @@ final class KeyboardViewController: UIInputViewController {
 
     private func updateHeightIfNeeded() {
         guard let hc = heightConstraint else { return }
-        // 内容固定需要 216pt；底部安全区（Home 指示条/系统底栏）按实际加上
-        let target = 216 + view.safeAreaInsets.bottom
+        // 内容固定需要 222pt；底部安全区（Home 指示条/系统底栏）按实际加上
+        let target = 222 + view.safeAreaInsets.bottom
         if abs(hc.constant - target) > 0.5 {
             hc.constant = target
         }
@@ -151,10 +161,16 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - 顶部状态提示（临时显示，几秒后自动消失）
 
+    private func updateHintVisibility() {
+        let hasText = !(statusLabel.text ?? "").isEmpty
+        hintIcon.isHidden = hasText
+    }
+
     private func clearStatus() {
         statusClearWork?.cancel()
         statusClearWork = nil
         statusLabel.text = ""
+        updateHintVisibility()
     }
 
     /// 录音/识别过程中的状态，持续显示直到主动清除
@@ -162,16 +178,19 @@ final class KeyboardViewController: UIInputViewController {
         statusClearWork?.cancel()
         statusClearWork = nil
         statusLabel.text = text
+        updateHintVisibility()
     }
 
     /// 临时提示，hold 秒后自动消失
     private func showStatus(_ message: String, hold: TimeInterval = 1.8) {
         statusClearWork?.cancel()
         statusLabel.text = message
+        updateHintVisibility()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
             if self.mode == .idle && !self.utteranceActive && !self.awaitingFinal {
                 self.statusLabel.text = ""
+                self.updateHintVisibility()
             }
         }
         statusClearWork = work
@@ -181,7 +200,7 @@ final class KeyboardViewController: UIInputViewController {
     // MARK: - 界面
 
     private func buildUI() {
-        let height = view.heightAnchor.constraint(equalToConstant: 216)
+        let height = view.heightAnchor.constraint(equalToConstant: 222)
         height.priority = UILayoutPriority(999)
         height.isActive = true
         heightConstraint = height
@@ -190,20 +209,23 @@ final class KeyboardViewController: UIInputViewController {
         view.backgroundColor = .clear
         view.isOpaque = false
 
-        // 顶栏：模型切换 + 光标滑动区 + 实时上屏开关 + 收起
-        // 整排（除按钮外）左右滑动 = 移动输入框光标
-        let topPad = UIView()
-        topPad.heightAnchor.constraint(equalToConstant: 30).isActive = true
-        let pan = UIPanGestureRecognizer(target: self, action: #selector(handleCursorPan(_:)))
-        pan.delegate = self
-        pan.maximumNumberOfTouches = 1
-        pan.cancelsTouchesInView = false
-        topPad.addGestureRecognizer(pan)
+        // ---------- 顶栏：一整条 CursorPadControl，中间空白处左右滑动 = 移动输入框光标 ----------
+        padControl.heightAnchor.constraint(equalToConstant: 28).isActive = true
+        padControl.onDragBegan = { [weak self] in self?.cursorDragBegan() }
+        padControl.onDrag = { [weak self] dx in self?.cursorDragMoved(dx) }
+        padControl.onDragEnded = { [weak self] velocity in self?.cursorDragEnded(velocity) }
 
+        // 从按钮上开始滑：交给 pan 手势（只接收落在按钮上的触摸），点按不移动时仍是普通点击
+        let buttonPan = UIPanGestureRecognizer(target: self, action: #selector(handleCursorPan(_:)))
+        buttonPan.delegate = self
+        buttonPan.maximumNumberOfTouches = 1
+        padControl.addGestureRecognizer(buttonPan)
+
+        // 模型切换按钮（左侧胶囊）
         modelButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .semibold)
         modelButton.setTitleColor(.systemBlue, for: .normal)
         modelButton.backgroundColor = .kbKey
-        modelButton.layer.cornerRadius = 12
+        modelButton.layer.cornerRadius = 14
         modelButton.layer.shadowColor = UIColor.black.cgColor
         modelButton.layer.shadowOpacity = 0.10
         modelButton.layer.shadowOffset = CGSize(width: 0, height: 1)
@@ -211,55 +233,91 @@ final class KeyboardViewController: UIInputViewController {
         modelButton.addTarget(self, action: #selector(cycleEngine), for: .touchUpInside)
         modelButton.accessibilityLabel = "切换识别模型"
 
-        // 中间整块都是光标滑动区，状态文字只是浮在中间、平时为空
-        let padArea = UIView()
-        padArea.backgroundColor = .clear
-        padArea.translatesAutoresizingMaskIntoConstraints = false
+        // 实时上屏开关（右侧图标胶囊）
+        liveButton.setImage(
+            UIImage(systemName: "text.insert", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
+            for: .normal
+        )
+        liveButton.layer.cornerRadius = 14
+        liveButton.layer.shadowColor = UIColor.black.cgColor
+        liveButton.layer.shadowOpacity = 0.10
+        liveButton.layer.shadowOffset = CGSize(width: 0, height: 1)
+        liveButton.layer.shadowRadius = 0
+        liveButton.addTarget(self, action: #selector(toggleLive), for: .touchUpInside)
+        liveButton.accessibilityLabel = "实时上屏"
 
+        // 收起键盘（最右侧图标胶囊）
+        let hideButton = UIButton(type: .system)
+        hideButton.setImage(
+            UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        hideButton.tintColor = .label
+        hideButton.backgroundColor = .kbKey
+        hideButton.layer.cornerRadius = 14
+        hideButton.layer.shadowColor = UIColor.black.cgColor
+        hideButton.layer.shadowOpacity = 0.10
+        hideButton.layer.shadowOffset = CGSize(width: 0, height: 1)
+        hideButton.layer.shadowRadius = 0
+        hideButton.accessibilityLabel = "收起键盘"
+        hideButton.addTarget(self, action: #selector(handleHide), for: .touchUpInside)
+
+        // 光标滑动提示：左箭头 + 中间文字光标（呼吸闪烁）+ 右箭头
+        let arrowConfig = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        hintLeft.image = UIImage(systemName: "chevron.left", withConfiguration: arrowConfig)
+        hintLeft.tintColor = .tertiaryLabel
+        hintLeft.contentMode = .center
+        hintRight.image = UIImage(systemName: "chevron.right", withConfiguration: arrowConfig)
+        hintRight.tintColor = .tertiaryLabel
+        hintRight.contentMode = .center
+        hintIcon.image = UIImage(systemName: "text.cursor", withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold))
+        hintIcon.tintColor = UIColor.systemBlue.withAlphaComponent(0.75)
+        hintIcon.contentMode = .center
+
+        // 临时状态文字（平时为空，浮在滑动区中间）
         statusLabel.font = .systemFont(ofSize: 12, weight: .medium)
         statusLabel.textColor = .secondaryLabel
         statusLabel.textAlignment = .center
         statusLabel.adjustsFontSizeToFitWidth = true
         statusLabel.minimumScaleFactor = 0.7
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        padArea.addSubview(statusLabel)
+
+        for v in [modelButton, liveButton, hideButton, hintLeft, hintRight, hintIcon, statusLabel] as [UIView] {
+            v.translatesAutoresizingMaskIntoConstraints = false
+            padControl.addSubview(v)
+        }
         NSLayoutConstraint.activate([
-            statusLabel.leadingAnchor.constraint(equalTo: padArea.leadingAnchor, constant: 2),
-            statusLabel.trailingAnchor.constraint(equalTo: padArea.trailingAnchor, constant: -2),
-            statusLabel.centerYAnchor.constraint(equalTo: padArea.centerYAnchor),
-        ])
-
-        liveButton.setImage(
-            UIImage(systemName: "text.insert", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)),
-            for: .normal
-        )
-        liveButton.layer.cornerRadius = 8
-        liveButton.addTarget(self, action: #selector(toggleLive), for: .touchUpInside)
-        liveButton.accessibilityLabel = "实时上屏"
-
-        let hideButton = UIButton(type: .system)
-        hideButton.setImage(UIImage(systemName: "chevron.down"), for: .normal)
-        hideButton.tintColor = .label
-        hideButton.accessibilityLabel = "收起键盘"
-        hideButton.addTarget(self, action: #selector(handleHide), for: .touchUpInside)
-
-        let topStack = UIStackView(arrangedSubviews: [modelButton, padArea, liveButton, hideButton])
-        topStack.axis = .horizontal
-        topStack.alignment = .fill
-        topStack.spacing = 4
-        topStack.translatesAutoresizingMaskIntoConstraints = false
-        topPad.addSubview(topStack)
-        NSLayoutConstraint.activate([
-            topStack.leadingAnchor.constraint(equalTo: topPad.leadingAnchor),
-            topStack.trailingAnchor.constraint(equalTo: topPad.trailingAnchor),
-            topStack.topAnchor.constraint(equalTo: topPad.topAnchor),
-            topStack.bottomAnchor.constraint(equalTo: topPad.bottomAnchor),
+            modelButton.leadingAnchor.constraint(equalTo: padControl.leadingAnchor, constant: 2),
+            modelButton.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
             modelButton.widthAnchor.constraint(equalToConstant: 54),
-            liveButton.widthAnchor.constraint(equalToConstant: 30),
-            hideButton.widthAnchor.constraint(equalToConstant: 28),
+            modelButton.heightAnchor.constraint(equalToConstant: 28),
+
+            hideButton.trailingAnchor.constraint(equalTo: padControl.trailingAnchor),
+            hideButton.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
+            hideButton.widthAnchor.constraint(equalToConstant: 34),
+            hideButton.heightAnchor.constraint(equalToConstant: 28),
+
+            liveButton.trailingAnchor.constraint(equalTo: hideButton.leadingAnchor, constant: -4),
+            liveButton.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
+            liveButton.widthAnchor.constraint(equalToConstant: 34),
+            liveButton.heightAnchor.constraint(equalToConstant: 28),
+
+            hintLeft.leadingAnchor.constraint(equalTo: modelButton.trailingAnchor, constant: 12),
+            hintLeft.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
+            hintLeft.widthAnchor.constraint(equalToConstant: 16),
+
+            hintRight.trailingAnchor.constraint(equalTo: liveButton.leadingAnchor, constant: -12),
+            hintRight.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
+            hintRight.widthAnchor.constraint(equalToConstant: 16),
+
+            hintIcon.centerXAnchor.constraint(equalTo: padControl.centerXAnchor),
+            hintIcon.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
+
+            statusLabel.leadingAnchor.constraint(equalTo: hintLeft.trailingAnchor, constant: 4),
+            statusLabel.trailingAnchor.constraint(equalTo: hintRight.trailingAnchor, constant: -4),
+            statusLabel.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
         ])
 
-        // 说话横条（按住 → 声波；上滑 → 取消；松手 → 发送），高 82pt
+        // ---------- 说话横条（按住 → 声波；上滑 → 取消；松手 → 发送），高 82pt ----------
         talkButton.heightAnchor.constraint(equalToConstant: 82).isActive = true
         talkButton.addTarget(self, action: #selector(talkDown), for: .touchDown)
         talkButton.addTarget(self, action: #selector(talkUpInside), for: .touchUpInside)
@@ -269,7 +327,7 @@ final class KeyboardViewController: UIInputViewController {
             self?.cancelZoneChanged(cancelling)
         }
 
-        // 标点 + 退格
+        // ---------- 标点 + 退格 ----------
         var toolViews: [UIView] = []
         for (index, punct) in puncts.enumerated() {
             let button = makeKeyButton(punct)
@@ -290,7 +348,7 @@ final class KeyboardViewController: UIInputViewController {
         toolsRow.distribution = .fillEqually
         toolsRow.heightAnchor.constraint(equalToConstant: 36).isActive = true
 
-        // 底栏：中英切换 / 空格 / 换行
+        // ---------- 底栏：中英切换 / 空格 / 换行 ----------
         langButton.addTarget(self, action: #selector(toggleLanguage), for: .touchUpInside)
 
         let spaceButton = makeKeyButton("空格")
@@ -307,20 +365,32 @@ final class KeyboardViewController: UIInputViewController {
         spaceButton.widthAnchor.constraint(equalTo: langButton.widthAnchor, multiplier: 2.5).isActive = true
         returnButton.widthAnchor.constraint(equalTo: langButton.widthAnchor, multiplier: 1.35).isActive = true
 
-        // 根布局（顶部对齐，底部留白由透明背景透出系统材质）
-        let root = UIStackView(arrangedSubviews: [topPad, talkButton, toolsRow, bottomRow])
+        // ---------- 根布局：顶栏↔横条、横条↔标点行 都是 8pt，上下对称 ----------
+        let root = UIStackView(arrangedSubviews: [padControl, talkButton, toolsRow, bottomRow])
         root.axis = .vertical
         root.spacing = 6
-        root.setCustomSpacing(2, after: topPad)
+        root.setCustomSpacing(8, after: padControl)
         root.setCustomSpacing(8, after: talkButton)
         root.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(root)
         NSLayoutConstraint.activate([
-            root.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
+            root.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
             root.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 8),
             root.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -8),
             root.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -2),
         ])
+    }
+
+    private func startHintPulse() {
+        guard hintIcon.layer.animation(forKey: "hintPulse") == nil else { return }
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.3
+        pulse.toValue = 0.95
+        pulse.duration = 0.9
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        hintIcon.layer.add(pulse, forKey: "hintPulse")
     }
 
     private func applyCardStyle(_ target: UIView, radius: CGFloat) {
@@ -820,45 +890,56 @@ final class KeyboardViewController: UIInputViewController {
 
     // MARK: - 顶栏左右滑动：移动输入框光标
 
+    private var canMoveCursor: Bool {
+        mode == .idle && !utteranceActive && !awaitingFinal
+    }
+
+    /// 从按钮上开始滑的触摸（pan 手势）
     @objc private func handleCursorPan(_ gesture: UIPanGestureRecognizer) {
-        guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
         switch gesture.state {
         case .began:
-            cursorPanPoints = 0
-            cursorPanApplied = 0
+            cursorDragBegan()
         case .changed:
             let dx = gesture.translation(in: view).x
             gesture.setTranslation(.zero, in: view)
-            cursorPanPoints += dx
-            // 约 6pt 移动一个字符，手指一动光标立刻跟
-            let desired = Int((cursorPanPoints / 6.0).rounded(.towardZero))
-            applyCursorDelta(desired - cursorPanApplied)
-            cursorPanApplied = desired
-        case .ended, .cancelled:
-            // 快速滑一下：按速度再补几个字符
-            if gesture.state == .ended {
-                let v = gesture.velocity(in: view).x
-                if abs(v) > 450 {
-                    let extra = max(-8, min(8, Int(v / 450)))
-                    applyCursorDelta(extra)
-                }
-            }
-            cursorPanPoints = 0
-            cursorPanApplied = 0
+            cursorDragMoved(dx)
+        case .ended:
+            cursorDragEnded(gesture.velocity(in: view).x)
+        case .cancelled, .failed:
+            cursorDragEnded(0)
         default:
             break
         }
     }
 
-    private func applyCursorDelta(_ delta: Int) {
+    private func cursorDragBegan() {
+        guard canMoveCursor else { return }
+        cursorPanPoints = 0
+        cursorPanApplied = 0
+    }
+
+    private func cursorDragMoved(_ dx: CGFloat) {
+        guard canMoveCursor, dx != 0 else { return }
+        cursorPanPoints += dx
+        // 约 5pt 移动一个字符，手指一动光标立刻跟
+        let desired = Int((cursorPanPoints / 5.0).rounded(.towardZero))
+        let delta = desired - cursorPanApplied
         guard delta != 0 else { return }
-        let proxy = textDocumentProxy
-        let step = delta > 0 ? 1 : -1
-        var remaining = abs(delta)
-        while remaining > 0 {
-            proxy.adjustTextPosition(byCharacterOffset: step)
-            remaining -= 1
+        cursorPanApplied = desired
+        textDocumentProxy.adjustTextPosition(byCharacterOffset: max(-40, min(40, delta)))
+    }
+
+    private func cursorDragEnded(_ velocityX: CGFloat) {
+        guard canMoveCursor else { return }
+        // 快速滑一下：按速度再补几个字符
+        if abs(velocityX) > 450 {
+            let extra = max(-12, min(12, Int(velocityX / 450)))
+            if extra != 0 {
+                textDocumentProxy.adjustTextPosition(byCharacterOffset: extra)
+            }
         }
+        cursorPanPoints = 0
+        cursorPanApplied = 0
     }
 
     // MARK: - 说话横条
@@ -916,14 +997,60 @@ final class KeyboardViewController: UIInputViewController {
     }
 }
 
-extension KeyboardViewController: UIGestureRecognizerDelegate {
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        // 点在按钮上的话交给按钮处理，其余区域才滑动移光标
-        var v = touch.view
-        while let cur = v {
-            if cur is UIControl { return false }
-            v = cur.superview
+// MARK: - 顶栏光标滑动区
+
+/// 顶栏整排的容器：中间空白区域的触摸直接用 UIControl 的触摸跟踪处理
+/// （和「按住说话」横条同一套机制，不依赖手势识别器），左右滑 = 移动输入框光标。
+final class CursorPadControl: UIControl {
+
+    var onDragBegan: (() -> Void)?
+    var onDrag: ((CGFloat) -> Void)?
+    var onDragEnded: ((CGFloat) -> Void)?   // 参数：手指抬起时的横向速度（pt/s）
+
+    private var lastX: CGFloat = 0
+    private var lastTime: TimeInterval = 0
+    private var lastVelocity: CGFloat = 0
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        lastX = touch.location(in: self).x
+        lastTime = touch.timestamp
+        lastVelocity = 0
+        onDragBegan?()
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        let x = touch.location(in: self).x
+        let dx = x - lastX
+        lastX = x
+        let dt = touch.timestamp - lastTime
+        lastTime = touch.timestamp
+        if dt > 0.0005 {
+            lastVelocity = dx / CGFloat(dt)
+        }
+        if dx != 0 {
+            onDrag?(dx)
         }
         return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        onDragEnded?(lastVelocity)
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        onDragEnded?(0)
+    }
+}
+
+extension KeyboardViewController: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // pan 手势只接管「从按钮上开始」的滑动；中间空白区的滑动由 CursorPadControl 的触摸跟踪处理
+        var v = touch.view
+        while let cur = v {
+            if cur is UIControl { return true }
+            v = cur.superview
+        }
+        return false
     }
 }
