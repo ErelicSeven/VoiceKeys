@@ -3,10 +3,13 @@ import UIKit
 import Combine
 import AVFoundation
 import Speech
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var model = AppModel()
     @Environment(\.openURL) private var openURL
+    @State private var showFileImporter = false
+    @State private var importMessage = ""
 
     var body: some View {
         ScrollView {
@@ -14,6 +17,7 @@ struct ContentView: View {
                 header
                 permissionCard
                 doubaoCard
+                hotwordCard
                 polishCard
                 stepsCard
                 testCard
@@ -25,9 +29,37 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             model.refresh()
         }
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.plainText, .text],
+            allowsMultipleSelection: false
+        ) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url),
+                   let text = Self.decodeText(data) {
+                    model.mergeHotwords(text)
+                    importMessage = "已导入，当前词库共 \(model.hotwordCount) 个词。记得点「保存并发送到键盘」。"
+                } else {
+                    importMessage = "读取失败：仅支持 UTF-8 / GBK 的 txt 文本"
+                }
+            case .failure:
+                importMessage = "已取消导入"
+            }
+        }
     }
 
     // MARK: - 头部
+
+    /// 先按 UTF-8 解码，失败再按 GB18030（兼容 Windows/安卓导出的 GBK 词库文件）。
+    static func decodeText(_ data: Data) -> String? {
+        if let s = String(data: data, encoding: .utf8) { return s }
+        let gb = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+        return String(data: data, encoding: gb)
+    }
 
     private var header: some View {
         HStack(spacing: 14) {
@@ -125,13 +157,13 @@ struct ContentView: View {
 
             Picker("识别引擎", selection: $model.engine) {
                 Text("豆包").tag("doubao")
-                Text("本地 Whisper").tag("whisper")
+                Text("本地模型").tag("whisper")
                 Text("苹果").tag("apple")
             }
             .pickerStyle(.segmented)
 
             if model.engine == "whisper" {
-                Text("本地 Whisper：开源 whisper.cpp + Whisper Base 多语种模型（已打包在本 App 内，完全离线，不联网）。在键盘里用「本地」引擎时，键盘会把录音发到本 App 来转写，所以请先打开本 App 并留在后台不要上划关闭。")
+                Text("本地模型 SenseVoice：阿里达摩院开源的 FunAudioLLM SenseVoice-Small 多语种模型（int8 约 240MB，已打包进本 App，完全离线，自带标点、数字规整与中英混说，中文准确度明显高于 Whisper）。用本地引擎时，键盘会把录音发到本 App 来转写，所以请先打开本 App 并留在后台不要上划关闭。")
                     .font(.footnote)
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -182,6 +214,69 @@ struct ContentView: View {
             }
 
             Text("键盘上方的蓝色横条左侧有「模型」按钮（豆包 / 本地 / 苹果），在键盘里也能直接切换引擎。改完引擎后记得点一次上面的按钮同步配置。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    // MARK: - 用户词库（热词）
+
+    private var hotwordCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("用户词库（热词）")
+                    .font(.headline)
+                Spacer()
+                Text("\(model.hotwordCount) 个词")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            }
+
+            Text("把联系人姓名、同事/学生名字、学校名、专业术语等常被识别错的词放进来：每行一个，也支持用逗号、顿号或空格分隔。识别完会按拼音把同音的错字自动纠正成这里的写法（如识别成“张珊”→ 词库里的“张三”）。")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextEditor(text: $model.hotwords)
+                .font(.system(size: 15))
+                .frame(minHeight: 110, maxHeight: 170)
+                .padding(6)
+                .scrollContentBackground(.hidden)
+                .background(Color(.tertiarySystemGroupedBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+
+            Toggle("识别后按词库自动纠正同音字（本地模型生效）", isOn: $model.hotwordFix)
+
+            HStack(spacing: 12) {
+                Button {
+                    showFileImporter = true
+                } label: {
+                    Label("导入 txt 词库", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+
+                Button(role: .destructive) {
+                    model.clearHotwords()
+                    importMessage = "已清空词库文本，记得重新点「保存并发送到键盘」"
+                } label: {
+                    Text("清空")
+                }
+                .buttonStyle(.bordered)
+            }
+
+            if !importMessage.isEmpty {
+                Text(importMessage)
+                    .font(.footnote)
+                    .foregroundColor(.green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("导入的 txt 可以是讯飞/搜狗/百度的用户词库导出文件（纯文字、每行一个词的最理想；带拼音列也可以，程序会自动只取汉字）。改完词库后点第 2 步的「保存并发送到键盘」同步到键盘。")
                 .font(.footnote)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -251,9 +346,9 @@ struct ContentView: View {
                 .bold()
             tipRow("按住蓝色横条说话，松手发送；手指上滑出横条再松手 = 取消")
             tipRow("轻点一下横条 = 锁定连续说，再点一下结束")
-            tipRow("键盘最上面一排左右滑动 = 移动输入框光标")
+            tipRow("键盘最上面一排左右滑动 = 移动输入框光标（中间有 ‹ I › 提示）")
             tipRow("横条左侧「模型」按钮可在 豆包 / 本地 / 苹果 之间切换")
-            tipRow("「实时上屏 开」时边识别边写入输入框，可随时点它切换")
+            tipRow("顶栏右侧小图标 = 实时上屏 开/关")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

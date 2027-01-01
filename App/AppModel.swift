@@ -17,7 +17,7 @@ final class AppModel: ObservableObject {
     @Published var testText = ""
     @Published var errorText = ""
 
-    // 识别引擎：doubao / whisper / apple
+    // 识别引擎：doubao / whisper / apple（whisper = 本地模型）
     @Published var engine = "doubao"
     // 豆包语音识别配置（保存在宿主 App，点按钮后通过剪贴板发给键盘）
     @Published var doubaoAPIKey = ""
@@ -30,6 +30,9 @@ final class AppModel: ObservableObject {
     @Published var polishBaseURL = ""
     @Published var polishAPIKey = ""
     @Published var polishModel = ""
+    // 用户词库（热词）：每行/逗号/顿号/空格分隔
+    @Published var hotwords = ""
+    @Published var hotwordFix = true
     @Published var configMessage = ""
 
     let resourceOptions: [DoubaoResourceOption] = [
@@ -45,9 +48,13 @@ final class AppModel: ObservableObject {
         speechStatus == .authorized
     }
 
+    var hotwordCount: Int {
+        HotwordCorrector.parse(hotwords).count
+    }
+
     var engineName: String {
         switch engine {
-        case "whisper": return "本地 Whisper"
+        case "whisper": return "本地模型 SenseVoice"
         case "apple": return "苹果系统识别"
         default: return "豆包语音识别"
         }
@@ -65,7 +72,7 @@ final class AppModel: ObservableObject {
         } else {
             text = "尚未配置豆包"
         }
-        return text + " · " + shortResourceName(doubaoResourceId) + " · 引擎：" + engineName
+        return text + " · " + shortResourceName(doubaoResourceId) + " · 引擎：" + engineName + " · 词库 \(hotwordCount) 词"
     }
 
     private func shortResourceName(_ id: String) -> String {
@@ -92,6 +99,10 @@ final class AppModel: ObservableObject {
         polishBaseURL = d.string(forKey: "vk.polishBaseURL") ?? ""
         polishAPIKey = d.string(forKey: "vk.polishAPIKey") ?? ""
         polishModel = d.string(forKey: "vk.polishModel") ?? ""
+        hotwords = d.string(forKey: "vk.hotwords") ?? ""
+        if d.object(forKey: "vk.hotwordFix") != nil {
+            hotwordFix = d.bool(forKey: "vk.hotwordFix")
+        }
 
         appleEngine.onPhase = { [weak self] phase in
             if phase == .idle { self?.testing = false }
@@ -152,7 +163,26 @@ final class AppModel: ObservableObject {
         testing = false
     }
 
-    /// 保存配置（豆包 / 润色 / 引擎），并通过系统剪贴板发送给键盘（键盘会以 VKCFG: 前缀自动导入）。
+    // MARK: - 用户词库
+
+    /// 把导入的词库文本合并进现有词库（去重）。
+    func mergeHotwords(_ text: String) {
+        let existing = HotwordCorrector.parse(hotwords)
+        let incoming = HotwordCorrector.parse(text)
+        var seen = Set(existing)
+        var merged = existing
+        for w in incoming where !seen.contains(w) {
+            seen.insert(w)
+            merged.append(w)
+        }
+        hotwords = merged.joined(separator: "\n")
+    }
+
+    func clearHotwords() {
+        hotwords = ""
+    }
+
+    /// 保存配置（豆包 / 润色 / 引擎 / 词库），并通过系统剪贴板发送给键盘（键盘会以 VKCFG: 前缀自动导入）。
     func sendConfigToKeyboard() {
         let apiKey = doubaoAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
         let appKey = doubaoAppKey.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -169,6 +199,8 @@ final class AppModel: ObservableObject {
         d.set(polishBaseURL, forKey: "vk.polishBaseURL")
         d.set(polishAPIKey, forKey: "vk.polishAPIKey")
         d.set(polishModel, forKey: "vk.polishModel")
+        d.set(hotwords, forKey: "vk.hotwords")
+        d.set(hotwordFix, forKey: "vk.hotwordFix")
 
         let dict: [String: String] = [
             "engine": engine,
@@ -180,7 +212,9 @@ final class AppModel: ObservableObject {
             "polishLLM": polishLLM ? "1" : "0",
             "polishBaseURL": polishBaseURL.trimmingCharacters(in: .whitespacesAndNewlines),
             "polishAPIKey": polishAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-            "polishModel": polishModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            "polishModel": polishModel.trimmingCharacters(in: .whitespacesAndNewlines),
+            "hotwords": hotwords,
+            "hotwordFix": hotwordFix ? "1" : "0"
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: dict) else { return }
         UIPasteboard.general.string = "VKCFG:" + data.base64EncodedString()
