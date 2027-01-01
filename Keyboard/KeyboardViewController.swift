@@ -313,7 +313,7 @@ final class KeyboardViewController: UIInputViewController {
             hintIcon.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
 
             statusLabel.leadingAnchor.constraint(equalTo: hintLeft.trailingAnchor, constant: 4),
-            statusLabel.trailingAnchor.constraint(equalTo: hintRight.trailingAnchor, constant: -4),
+            statusLabel.trailingAnchor.constraint(equalTo: hintRight.leadingAnchor, constant: -4),
             statusLabel.centerYAnchor.constraint(equalTo: padControl.centerYAnchor),
         ])
 
