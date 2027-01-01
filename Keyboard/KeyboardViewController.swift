@@ -99,7 +99,7 @@ final class KeyboardViewController: UIInputViewController {
         return defaults.bool(forKey: "vk.hotwordFix")
     }
 
-    private let puncts = ["，", "。", "？", "！"]
+    private let puncts = ["，", "。", "？"]
     private let doubaoPacketBytes = 6400   // 200ms @ 16kHz/16bit 单声道
     private let maxUtteranceBytes = 16000 * 2 * 55
     private let maxWhisperBytes = 16000 * 2 * 30
@@ -337,7 +337,7 @@ final class KeyboardViewController: UIInputViewController {
             self?.cancelZoneChanged(cancelling)
         }
 
-        // ---------- 标点 + 退格 ----------
+        // ---------- 标点 + 发送 + 退格 ----------
         var toolViews: [UIView] = []
         for (index, punct) in puncts.enumerated() {
             let button = makeKeyButton(punct)
@@ -350,6 +350,19 @@ final class KeyboardViewController: UIInputViewController {
         applyCardStyle(deleteButton, radius: 8)
         deleteButton.addTarget(self, action: #selector(deleteDown), for: .touchDown)
         deleteButton.addTarget(self, action: #selector(deleteUp), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        // 发送键（占原来感叹号的位置）：聊天类 App 会把回车当发送，没有发送按钮的软件也能用它换行
+        let sendButton = UIButton(type: .system)
+        sendButton.setTitle("发送", for: .normal)
+        sendButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        sendButton.setTitleColor(.systemBlue, for: .normal)
+        sendButton.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.14)
+        sendButton.layer.cornerRadius = 8
+        sendButton.layer.shadowColor = UIColor.black.cgColor
+        sendButton.layer.shadowOpacity = 0.14
+        sendButton.layer.shadowOffset = CGSize(width: 0, height: 1)
+        sendButton.layer.shadowRadius = 0
+        sendButton.addTarget(self, action: #selector(sendTapped), for: .touchUpInside)
+        toolViews.append(sendButton)
         toolViews.append(deleteButton)
 
         let toolsRow = UIStackView(arrangedSubviews: toolViews)
@@ -887,6 +900,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     @objc private func returnTapped() {
+        guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
+        textDocumentProxy.insertText("\n")
+    }
+
+    @objc private func sendTapped() {
         guard mode == .idle && !utteranceActive && !awaitingFinal else { return }
         textDocumentProxy.insertText("\n")
     }
